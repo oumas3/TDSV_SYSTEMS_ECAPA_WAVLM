@@ -1,109 +1,173 @@
-# Speaker Verification: ECAPA-TDNN & WavLM
+# Multi-Agent Parking & Solar Energy Simulation
 
-A comparative research experiment on speaker embeddings, cosine-similarity scoring, and embedding-level adversarial perturbations. Two pretrained speaker-verification models are evaluated on a small TIMIT subset to examine how verification scores change under an FGSM-style attack.
+A Python simulation of parking allocation, vehicle departures, and weather-aware energy decisions using **SPADE agents communicating over XMPP**. The repository contains three parking-node implementations, a Docker configuration for the Prosody messaging server, and scikit-learn training scripts.
 
-**Python · PyTorch · SpeechBrain · Hugging Face Transformers · scikit-learn**
+![Python](https://img.shields.io/badge/Python-3D314A?style=flat-square&logo=python&logoColor=FFD9E2)
+![Agents](https://img.shields.io/badge/SPADE_%2F_XMPP-8E5572?style=flat-square)
+![ML](https://img.shields.io/badge/scikit--learn-B76E79?style=flat-square&logo=scikitlearn&logoColor=white)
 
-[ECAPA notebook](ecapa-iwavlm-tdsv.ipynb) · [WavLM notebook](wavlm_TDSV.ipynb) · [Research report](SV_ECAPA.pdf)
+**Status:** experimental simulation. Agent behaviors and training code are inspectable, but a clean three-node run is not independently verified. Federated aggregation is a placeholder, not an implemented feature.
 
-## Research question
+## What the project explores
 
-How do ECAPA-TDNN and WavLM speaker embeddings respond when a gradient-based perturbation is applied directly to the test embedding to reduce its similarity to the same speaker's enrollment embedding?
+- Allocating parking spaces and queuing vehicles when capacity is exhausted.
+- Requesting availability from other parking managers and proposing redirects.
+- Simulated vehicle sessions, departures, and invoices in DH.
+- Fetching Rabat weather from OpenWeatherMap for solar-production inputs.
+- Predicting solar output from temperature and cloud cover with a random forest.
+- Simulating buy/sell decisions against a fixed parking demand threshold.
 
-This repository contains exploratory notebooks and a collaborative report. The results below are transcribed from saved notebook outputs; they have not been independently rerun.
+This is a software simulation: it does not operate physical gates, chargers, solar panels, or an electricity-market connection. The agents use explicit behaviors and messages, not LLM reasoning.
 
-## Models and evaluation
+## Agent architecture
 
-| Component | Implementation |
-| --- | --- |
-| ECAPA-TDNN | `speechbrain/spkrec-ecapa-voxceleb` |
-| WavLM | `microsoft/wavlm-base-plus-sv`, loaded with `WavLMForXVector` |
-| Representation | Pretrained embeddings with L2 normalization |
-| Scoring | Cosine similarity between enrollment and test embeddings |
-| Enrollment / test | TIMIT SA1 / SA2 recordings |
-| Saved run | 16 speakers, 256 pairwise trials: 16 genuine and 240 impostor |
-| Perturbation strengths | ε ∈ {0, 0.002, 0.005, 0.01, 0.02} |
-
-**Protocol clarification:** SA1 and SA2 are different sentences, each shared across TIMIT speakers. The implementation sets `same_password = True` without checking transcripts. Consequently, these experiments evaluate cross-sentence speaker matching and do not establish a strict same-password text-dependent protocol. See the [official TIMIT documentation](https://catalog.ldc.upenn.edu/docs/LDC93S1/timit.readme.html).
-
-## Embedding-level attack
-
-The notebooks extract a test embedding, compute the negative cosine similarity to its own speaker's enrollment embedding, and add ε times the sign of the loss gradient:
-
-```python
-loss = -cosine_similarity(test_embedding, enrollment_embedding)
-adversarial_embedding = test_embedding + epsilon * sign(gradient(loss))
+```mermaid
+flowchart TD
+    V[Vehicle agents] -->|PARK_REQUEST| P[Parking manager]
+    P -->|Accept, wait, redirect| V
+    V -->|EXIT_REQUEST| X[Exit agent]
+    X -->|Departure metadata| P
+    P -->|INVOICE| V
+    P <-->|Availability messages| O[Other parking managers]
+    W[Weather agent] --> S[Solar agent]
+    W --> E[Energy manager]
+    S -->|Simulated solar production| E
+    E -->|INITIAL_ENERGY| P
+    E -->|Energy decision| G[Grid agent]
 ```
 
-The perturbed embedding is then scored against every enrollment speaker. This models direct access to embeddings and aims to reduce genuine-speaker similarity. It does not generate adversarial audio or demonstrate an impersonation attack against a deployed voice-authentication system.
+The main vehicle flow contacts the parking manager directly. Entry-gate and spot agents are also started, but their separate message protocols are not fully connected to that flow.
 
-## Saved results
+| Component | Implemented role |
+| --- | --- |
+| `VehicleAgent` | Random initial battery, service selection, parking request, simulated stay, exit and invoice states |
+| `ParkingManagerAgent` | Capacity, queues, availability requests, redirect negotiation, and invoice calculation |
+| `ExitAgent` | Forwards vehicle departure metadata to its parking manager |
+| `WeatherAgent` | Fetches temperature and cloud cover for Rabat |
+| `SolarAgent` | Calculates simulated production using a weather-dependent formula |
+| `EnergyManagerAgent` | Loads a solar-output regressor and applies a demand-threshold decision |
+| `ElectricityGridAgent` | Records simulated energy exchanges in an internal balance |
+| `EntryGateAgent` / `SpotAgent` | Additional entry and spot behaviors, partially disconnected from the main flow |
+| `FederatedServerAgent` | Placeholder setup message; no aggregation behavior and not started by `main.py` |
 
-### Equal error rate
+## Repository map
 
-All values below are **percentages**, converted from the fractional EER values printed in the notebooks. Lower is better.
+`P1/`, `P2/`, and `P3/` each contain a node entry point, agent sources, datasets, model artifacts, and a Prosody configuration. Representative files:
 
-| ε | ECAPA-TDNN EER (%) | WavLM EER (%) |
-| --- | ---: | ---: |
-| 0.000 | 0.00 | 2.50 |
-| 0.002 | 0.00 | 3.33 |
-| 0.005 | 0.00 | 4.17 |
-| 0.010 | 0.00 | 5.42 |
-| 0.020 | 0.42 | 13.75 |
+- [P1 entry point](P1/main.py)
+- [Parking manager](P1/agents/parking_manager_agent.py) and [vehicle state logic](P1/agents/vehicle_agent.py)
+- [Energy manager](P1/agents/energy_manager_agent.py) and [energy-training script](P1/train_energy_model.py)
+- [Requirements](P1/requirements.txt) and [Prosody Compose file](P1/docker-compose.yml)
+- [Archived console captures](P1/capture)
 
-Sources: the ECAPA notebook's final epsilon sweep and the WavLM notebook's final `results` sweep. Values retain the precision of the saved outputs.
+There is no `coordinator_agent.py` source in the inspected tree, despite compiled cache entries with that name. The entry points orchestrate agent startup.
 
-The EER implementations differ: ECAPA averages FPR and FNR at the nearest ROC crossing, whereas WavLM returns FPR at that crossing. Neither interpolates the crossing. Thresholds are recomputed for EER at each ε; these figures should be treated as exploratory observations rather than a standardized robustness benchmark.
+## Setup for local evaluation
 
-### Threshold changes reported as “ASR”
+Use a disposable local environment. Python 3.11 is a reasonable starting point based on the committed bytecode, but the full dependency combination has not been validated. Requirements pin SPADE 3.3.3, NumPy 1.26.4, and pandas 2.0.3, with duplicate entries and other dependencies left unpinned.
 
-Both final sweeps use a threshold derived from clean scores and divide by all 256 trials. Their success conditions differ:
+```bash
+git clone https://github.com/oumas3/parking_multi_agent.git
+cd parking_multi_agent
+python -m venv .venv
+```
 
-| ε | ECAPA: accepted → rejected (%) | WavLM: any decision flip (%) |
-| --- | ---: | ---: |
-| 0.000 | 0.00 | 0.00 |
-| 0.002 | 0.39 | 1.17 |
-| 0.005 | 0.78 | 3.12 |
-| 0.010 | 0.78 | 6.64 |
-| 0.020 | 2.73 | 8.59 |
+Activate the environment:
 
-These columns are **different metrics** and should not be compared as a shared attack-success rate. An earlier WavLM cell defines success over clean-accepted genuine trials, but that function is overwritten before the final sweep.
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+```
 
-Within this saved run, WavLM's EER increases more under the tested perturbations. The small speaker sample, different EER estimators, and embedding-space perturbation scales limit broader conclusions about model robustness.
+```bash
+# Linux / macOS
+source .venv/bin/activate
+```
 
-## Inspecting and reproducing the experiments
+Then work from the node directory, because code uses relative data and model paths:
 
-1. Open the [ECAPA notebook](ecapa-iwavlm-tdsv.ipynb) or [WavLM notebook](wavlm_TDSV.ipynb) to inspect the code and saved outputs.
-2. For a new run, provide an authorized TIMIT copy with each speaker's SA1 and SA2 audio files available. Dataset audio is not included in this repository.
-3. Configure `TIMIT_ROOT`; the notebooks currently expect `/kaggle/input/timitcorpus/timit`.
-4. Use a Python notebook environment with PyTorch, torchaudio, NumPy, scikit-learn, Matplotlib, SpeechBrain, and Transformers. Model downloads require network access. CUDA is used when available, otherwise CPU.
-5. Resolve the notebook issues below before attempting a clean run, then record package versions, the selected speaker IDs, trial lists, and evaluation definitions alongside new outputs.
+```bash
+cd P1
+python -m pip install -r requirements.txt
+docker compose up -d
+```
 
-**Reproduction status:** a clean top-to-bottom execution is not verified. There is no pinned environment or automated evaluation entry point in the current repository.
+**Docker starts Prosody only.** It does not run Python agents. All three Compose files expose port 5222 and use the same container name, so do not start all three unchanged on one host.
 
-The WavLM notebook uses `TIMIT_ROOT` before its later assignment, contains a malformed exploratory cell, and includes saved dependency errors. Some optional display cells also reference external Kaggle figures. The audio loaders discard the loaded sample rate and assume 16 kHz; input rates and decoding need validation before rerunning. Saved later outputs do not establish that every cell runs successfully in a fresh session.
+### Accounts and configuration
 
-## Report and implementation differences
+Agent startup uses `auto_register=False`. Provision matching XMPP accounts on the `localhost` virtual host before launching. For example, the included server can be administered with:
 
-The [report](SV_ECAPA.pdf) is retained as the original research artifact. This README distinguishes its claims from the inspected implementation:
+```bash
+docker exec -it prosody_latest prosodyctl adduser parking_manager_p1@localhost
+```
 
-- The report describes balanced trials and an identical-phrase protocol; the saved notebooks show 16 genuine / 240 impostor trials and SA1-to-SA2 matching.
-- The report's baseline table lists `0.1375` and `0.0042` under an EER-percent heading. These match fractional outputs at ε = 0.02 rather than the clean baseline. The table above uses the actual clean outputs and explicit percentage conversion.
-- The abstract's `64.28%` ASR claim is not supported by the final saved sweeps inspected here.
-- The implementation perturbs embeddings to reduce genuine similarity; claims about non-password audio bypassing authentication require a separate experiment.
+Create the remaining P1 accounts used by [main.py](P1/main.py):
+
+- `entry_gate_p1`, `energy_manager_p1`, `solar_p1`, `weather_p1`, `exit_agent_p1`, and `grid_p1` at `localhost`.
+- `spot1` through `spot4` at `localhost`.
+- `vehicle1_p1` through `vehicle10_p1` at `localhost`.
+
+Each account's password must match its local agent configuration. Agent passwords and weather API keys are currently hard-coded: replace them with local configuration or environment-variable handling, and revoke any exposed active weather key. Setting environment variables alone will not change the current code.
+
+The Prosody configuration does not require encrypted client connections; keep this setup local. The account-registration command and the full agent startup procedure have not been executed during this review.
+
+Once configuration is ready, the P1 entry point is:
+
+```bash
+python main.py
+```
+
+It launches seven infrastructure agents, four spot agents, and ten vehicles, and then runs indefinitely. Vehicle stays are randomly selected between 90 and 150 seconds. Stop the process with Ctrl+C; graceful agent shutdown is not implemented. P2 and P3 have their own entry points, but the coordination issues below need resolution before claiming a successful three-node setup.
+
+## Machine learning and verification
+
+### Solar-output regression used by the energy manager
+
+From `P1/`:
+
+```bash
+python train_energy_model.py
+```
+
+This script trains a `RandomForestRegressor` with 100 trees using `temperature` and `cloud_cover` to predict `solar_power`. It uses an 80/20 random split with seed 42 and writes `energy_regressor.pkl`, which the energy manager loads.
+
+The script was successfully rerun on the committed **26-row P1 energy dataset** during a documentation review on **10 October 2026**. Its six-row test split printed **MSE 221.36** and **R² 0.92**. These are small-dataset smoke-check results, not evidence of real-world forecasting performance or system-level parking efficiency. The dataset's collection/generation provenance is not documented.
+
+### Other training artifacts
+
+| Script / artifact | Source-level finding |
+| --- | --- |
+| `ml/train_parking_model.py` | Random forest classifies an `action` label from occupancy, weather, and energy-state features; it is not an occupancy regressor |
+| Parking classifier output | Training paths depend on the working directory; running from `P1/ml` writes to `P1/models`, while committed artifacts are under `P1/ml/models` |
+| `ml/train_solar_ml.py` | References `data/solar_dataset.csv`, which is absent from the inspected tree |
+| Extra `.pkl` files | Present, but their provenance and runtime use are not established by filenames |
+| Federated learning | No model-update exchange, aggregation, or global-model evaluation is implemented in the server-agent source |
+
+The parking classifier is not called in the inspected parking-manager code. Committed pickle artifacts were not loaded during this audit; the energy model was regenerated from the training script.
+
+## Known coordination gaps
+
+- **Peer configuration:** P3's `OTHER_PARKINGS` includes P3 itself and omits P1; its availability request metadata also identifies the sender as P2.
+- **Redirect addressing:** managers send short labels such as `P2`, while vehicle code treats the destination as a message JID. Redirect handling can also send a duplicate parking request.
+- **Queue bookkeeping:** exit handling appends a freed space to `free_spots` and then assigns it to a queued vehicle without removing it from that list.
+- **Energy transfer:** managers send `ENERGY_REQUEST`, but no corresponding donation/transfer handler was found in the inspected sources.
+- **Protocol separation:** manager behaviors are added without SPADE message templates. Type filters occur after receipt; distinct message routing should be made explicit and tested. See [SPADE agent communications](https://spade-mas.readthedocs.io/en/latest/spade.html).
+- **Simulation consistency:** energy/power units, battery percentages, and billing calculations are mixed. Vehicle battery state is not updated through a charging process.
+- **Timing and state:** several periodic behaviors use 6000-second intervals despite shorter comments; capacity changes are in memory rather than continuously persisted.
 
 ## Focused next steps
 
-- Specify and validate phrase-aware trials, including wrong-phrase cases if pursuing text-dependent verification.
-- Use one EER estimator and a shared, explicitly defined attack-success metric across both models.
-- Separate threshold calibration from final evaluation and export per-trial scores.
-- Produce a clean notebook run with pinned dependencies and a documented speaker subset.
-- Evaluate more speakers and quantify uncertainty before making general robustness claims.
+1. Move credentials into configuration and rotate any active exposed API key.
+2. Parameterize node IDs, peer JIDs, and capacity paths instead of maintaining three copied agent stacks.
+3. Correct redirect and queue invariants, then test a two-parking overflow scenario.
+4. Make energy-transfer messages and units consistent; separate implemented behavior from planned ML extensions.
+5. Add a reproducible environment, provisioning instructions, and automated simulation checks before advertising deployment readiness.
 
-These are planned improvements, not implemented features.
+**Acceptance target:** each vehicle occupies at most one space; occupied and free spaces never overlap; redirection reaches a valid peer JID; an exit frees exactly one space and generates one invoice. These are proposed checks, not passing test claims.
 
-## Attribution
+## Attribution and reuse
 
-The accompanying report, **“Adversarial Attacks on Text-Dependent Speaker Verification: A Comparative Study Using WavLM and ECAPA,”** is dated 30 December 2025 and credits **Oumaima Ouayres, Khaoula Elater, and Soufiane Hourri**. It identifies Oumaima and Khaoula as equal contributors. Individual implementation responsibilities and publication status are not specified here.
+This repository is maintained at [oumas3/parking_multi_agent](https://github.com/oumas3/parking_multi_agent). The inspected materials do not establish individual or collaborator responsibilities, a publication, or a named funded research initiative, so none are inferred here.
 
-The experiments use pretrained models from SpeechBrain and Microsoft/Hugging Face. Their model terms and TIMIT's data-access terms apply separately. No repository license is added by this README.
+No license file was found. This documentation does not select or grant a new license.
